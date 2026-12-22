@@ -31,7 +31,8 @@ const TRANSLATIONS = {
         shareScore          : "Score",
         shareBuildCost      : "Build Cost",
         shareBuildTime      : "Build Time",
-        shareDrawTime       : "Draw Time"
+        shareDrawTime       : "Draw Time",
+        zoomHint            : "Pinch to zoom and pan"
     },
 
     JP: {
@@ -58,7 +59,8 @@ const TRANSLATIONS = {
         shareScore          : "スコア",
         shareBuildCost      : "建設コスト",
         shareBuildTime      : "建設時間",
-        shareDrawTime       : "描画時間"
+        shareDrawTime       : "描画時間",
+        zoomHint            : "ピンチで拡大・移動"
     },
 
     ID: {
@@ -85,6 +87,7 @@ const TRANSLATIONS = {
         shareScore          : "Skor",
         shareBuildCost      : "Biaya Bangun",
         shareBuildTime      : "Waktu Bangun",
-        shareDrawTime       : "Waktu Gambar"
+        shareDrawTime       : "Waktu Gambar",
+        zoomHint            : "Cubit untuk zoom dan geser"
     }
 };

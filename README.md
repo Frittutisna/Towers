@@ -1,11 +1,7 @@
-# Towers v1.0.6
+# Towers v1.1.0
 
 ## Changelogs
-* Localized numbers
-* Tweaked touch interaction
-* Simplified header
-* Fixed Extra Tower checking
-* Fixed redundant BFS lookup
+* Improved mobile navigation
 
 ## Rules
 * Connect all Capacity tiles to a **Tower** within 15 cable lengths and minimize build cost/time

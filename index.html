@@ -47,8 +47,8 @@
             </div>
         </div>
     </header>
-    <main class="max-w-7xl w-full mx-auto p-3 grid grid-cols-1 lg:grid-cols-12 gap-3 flex-grow">
-        <div class="lg:col-span-8 flex flex-col gap-3">
+    <main class="max-w-7xl w-full mx-auto p-1.5 sm:p-3 grid grid-cols-1 lg:grid-cols-12 gap-2 sm:gap-3 flex-grow">
+        <div class="lg:col-span-8 flex flex-col gap-2 sm:gap-3">
             <div class="grid grid-cols-[1fr_1fr_auto] lg:grid-cols-[1fr_1fr_1fr_1fr_auto_auto] gap-1.5 items-stretch">
                 <button data-tool="small" class="tool-btn order-1 lg:order-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl px-3 py-2 flex flex-col justify-between hover:border-slate-400 dark:hover:border-slate-700 transition relative h-12 shadow-sm dark:shadow-none">
                     <div class="flex justify-between items-center w-full">
@@ -93,14 +93,22 @@
                 <button id="btnUndo" class="w-12 order-3 lg:order-5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl flex items-center justify-center hover:border-slate-400 dark:hover:border-slate-700 transition relative h-12 shadow-sm dark:shadow-none" title="Undo"><i class="fa-solid fa-rotate-left text-lg text-slate-700 dark:text-white"></i></button>
                 <button data-tool="eraser" class="tool-btn w-12 order-6 lg:order-6 bg-[#329632] text-white border border-[#329632] rounded-xl flex items-center justify-center hover:opacity-90 transition relative h-12"><i class="fa-solid fa-eraser text-lg text-white"></i></button>
             </div>
-            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 flex flex-col items-center justify-center relative w-full transition-colors duration-200">
+            <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-1 sm:p-3 flex flex-col items-center justify-center relative w-full transition-colors duration-200">
+                <div class="flex lg:hidden items-center justify-between w-full px-1 pb-1.5 text-xs text-slate-600 dark:text-slate-400">
+                    <span class="flex items-center gap-1.5 font-medium"><i class="fa-solid fa-magnifying-glass text-[11px]"></i><span data-i18n="zoomHint">Pinch to zoom &amp; pan</span></span>
+                    <div class="flex items-center gap-1">
+                        <button id="btnZoomOut" title="Zoom Out" class="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-800 dark:text-white active:scale-95 transition"><i class="fa-solid fa-minus text-[11px]"></i></button>
+                        <button id="btnZoomReset" title="Reset Zoom" class="px-2 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-800 dark:text-white font-bold text-[11px] min-w-[3.25rem] active:scale-95 transition">100%</button>
+                        <button id="btnZoomIn" title="Zoom In" class="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-800 dark:text-white active:scale-95 transition"><i class="fa-solid fa-plus text-[11px]"></i></button>
+                    </div>
+                </div>
                 <div id="boardWrapper" class="relative aspect-square w-full">
                     <div id="topLabels" class="hidden lg:flex absolute top-0 left-6 right-6 h-6 justify-between items-center text-[12px] font-bold text-slate-700 dark:text-white select-none pointer-events-none"></div>
                     <div id="bottomLabels" class="hidden lg:flex absolute bottom-0 left-6 right-6 h-6 justify-between items-center text-[12px] font-bold text-slate-700 dark:text-white select-none pointer-events-none"></div>
                     <div id="leftLabels" class="hidden lg:grid absolute top-6 bottom-6 left-0 w-6 grid-rows-[repeat(20,minmax(0,1fr))] items-center justify-items-center text-[12px] font-bold text-slate-700 dark:text-white select-none pointer-events-none"></div>
                     <div id="rightLabels" class="hidden lg:grid absolute top-6 bottom-6 right-0 w-6 grid-rows-[repeat(20,minmax(0,1fr))] items-center justify-items-center text-[12px] font-bold text-slate-700 dark:text-white select-none pointer-events-none"></div>
                     <div class="absolute inset-0 lg:inset-6 overflow-hidden rounded border border-slate-300 dark:border-slate-800 bg-slate-100 dark:bg-slate-955 flex items-center justify-center"><canvas id="gameCanvas" class="cursor-crosshair w-full h-full object-contain"></canvas></div>
-                    <div id="magnifier" class="absolute pointer-events-none hidden w-32 h-32 rounded-full border-4 border-slate-700 dark:border-slate-300 shadow-2xl overflow-hidden bg-white dark:bg-slate-900 -translate-x-1/2 -translate-y-36 z-40"><canvas id="magnifierCanvas" width="128" height="128" class="w-full h-full"></canvas></div>
+                    <div id="magnifier" class="absolute pointer-events-none hidden w-32 h-32 rounded-full border-4 border-slate-700 dark:border-slate-300 shadow-2xl overflow-hidden bg-white dark:bg-slate-900 -translate-x-1/2 -translate-y-1/2 z-40"><canvas id="magnifierCanvas" width="128" height="128" class="w-full h-full"></canvas></div>
                 </div>
             </div>
         </div>

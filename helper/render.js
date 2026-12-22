@@ -1,17 +1,19 @@
-function gridToCanvas(x, y, sz = cellSize, pad = padding, canvasHeight = canvas.height) {return {cx: pad + x * sz + sz / 2, cy: canvasHeight - pad - y * sz - sz / 2}}
+function gridToCanvas(x, y, sz = cellSize, pad = padding, canvasHeight = boardSize) {return {cx: pad + x * sz + sz / 2, cy: canvasHeight - pad - y * sz - sz / 2}}
 
 function canvasToGrid(cx, cy) {
     const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
 
-    const scaleX    = canvas.width      / rect.width;
-    const scaleY    = canvas.height     / rect.height;
-    const canvasX   = (cx - rect.left)  * scaleX;
-    const canvasY   = (cy - rect.top)   * scaleY;
+    const localX = (cx - rect.left) * (boardSize / rect.width);
+    const localY = (cy - rect.top)  * (boardSize / rect.height);
 
-    let gx = Math.floor((canvasX        - padding)              / cellSize);
-    let gy = Math.floor((canvas.height  - padding - canvasY)    / cellSize);
+    const worldX = (localX - viewOffsetX) / viewScale;
+    const worldY = (localY - viewOffsetY) / viewScale;
 
-    if (gx >= 0 && gx < 20 && gy >= 0 && gy < 20) return {x: gx, y: gy};
+    let gx = Math.floor((worldX     - padding)          / cellSize);
+    let gy = Math.floor((boardSize  - padding - worldY) / cellSize);
+
+    if (gx >= 0 && gx < GRID_SIZE && gy >= 0 && gy < GRID_SIZE) return {x: gx, y: gy};
     return null;
 }
 
@@ -149,7 +151,7 @@ function drawEmptyTileCorners(ctx, rx, ry, size, x, y, isDark) {
 
 function renderBoardCore(ctx, tCellSize, pad, canvasHeight, isDark, options = {}) {
     ctx.fillStyle = isDark ? '#000000' : '#ffffff';
-    ctx.fillRect(0, 0, ctx.canvas.width, canvasHeight);
+    ctx.fillRect(0, 0, canvasHeight, canvasHeight);
 
     if (options.previewSet) {options.previewSet.forEach(key => {
         let [x, y] = key.split(',').map(Number);
@@ -332,11 +334,19 @@ function renderBoardCore(ctx, tCellSize, pad, canvasHeight, isDark, options = {}
         ctx.stroke      ();
         ctx.setLineDash ([]);
     }
+    if (options.highlightCell) {
+        let hx = pad + options.highlightCell.x * tCellSize;
+        let hy = canvasHeight - pad - (options.highlightCell.y + 1) * tCellSize;
+
+        ctx.strokeStyle = options.activeTool === 'eraser' ? '#fa3232' : '#329632';
+        ctx.lineWidth   = 2;
+
+        ctx.strokeRect(hx + 1, hy + 1, tCellSize - 2, tCellSize - 2);
+    }
 }
 
-function render() {
-    const isDark    = document.documentElement.classList.contains('dark');
-    let previewSet  = new Set();
+function getTowerPreviewSet() {
+    let previewSet = new Set();
 
     if (activeTool === 'tower' && currentHoverCell && isValidTowerTile(currentHoverCell.x, currentHoverCell.y)) {
         let reachable = getTowerReachableTiles(currentHoverCell.x, currentHoverCell.y);
@@ -352,31 +362,52 @@ function render() {
         });
     }
 
-    renderBoardCore(ctx, cellSize, padding, canvas.height, isDark, {
+    return previewSet;
+}
+
+function render() {
+    const isDark    = document.documentElement.classList.contains('dark');
+    let previewSet  = getTowerPreviewSet();
+
+    ctx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
+    ctx.fillStyle = isDark ? '#000000' : '#ffffff';
+    ctx.fillRect(0, 0, boardSize, boardSize);
+
+    ctx.save        ();
+    ctx.translate   (viewOffsetX,   viewOffsetY);
+    ctx.scale       (viewScale,     viewScale);
+
+    renderBoardCore(ctx, cellSize, padding, boardSize, isDark, {
         previewSet,
         hoverCell       : currentHoverCell,
-        isDragging,
-        dragStartCell,
-        activeTool,
+        highlightCell   : (isTouchDevice && isDragging && currentHoverCell) ? currentHoverCell : null,
+        isDragging, dragStartCell, activeTool,
         cableSpacing    : 4,
         smallWidth      : 2,
         largeWidth      : 4,
-        strokeCapacity  : canvas.width >= 500
+        strokeCapacity  : (boardSize * viewScale) >= 420
     });
+
+    ctx.restore();
 }
 
 function resizeCanvas() {
     const container = canvas.parentElement;
     if (!container) return;
 
-    let availableWidth  = container.clientWidth - 24;
-    let size            = Math.max(0, Math.min(availableWidth, 640));
+    let availableWidth = container.clientWidth;
 
-    canvas.width    = size;
-    canvas.height   = size;
+    let size    = Math.max(0, Math.min(availableWidth, 640));
+    let dpr     = Math.min(window.devicePixelRatio || 1, 3);
+    boardSize   = size;
+    canvasDpr   = dpr;
 
-    cellSize = Math.max(0, (size - padding * 2) / GRID_SIZE);
-    render();
+    canvas.width    = Math.round(size * dpr);
+    canvas.height   = Math.round(size * dpr);
+    cellSize        = Math.max(0, (size - padding * 2) / GRID_SIZE);
+
+    clampView   ();
+    render      ();
 }
 
 function populateHTMLGridLabels() {
@@ -429,20 +460,26 @@ function drawBoardToCanvas(targetCanvas) {
 }
 
 function drawMagnifiedView(mCtx, cx, cy) {
-    const isDark = document.documentElement.classList.contains('dark');
+    const isDark    = document.documentElement.classList.contains('dark');
+    let previewSet  = getTowerPreviewSet();
+
     mCtx.save();
 
-    let zoomScale   = 2.5;
-    let p           = gridToCanvas(cx, cy, cellSize, padding, canvas.height);
+    let zoomScale   = Math.max(2.5, 44 / Math.max(cellSize, 1));
+    let p           = gridToCanvas(cx, cy, cellSize, padding, boardSize);
 
     mCtx.translate  (64 - p.cx * zoomScale, 64 - p.cy * zoomScale);
     mCtx.scale      (zoomScale, zoomScale);
 
-    renderBoardCore(mCtx, cellSize, padding, canvas.height, isDark, {
+    renderBoardCore(mCtx, cellSize, padding, boardSize, isDark, {
+        previewSet,
+        hoverCell       : {x: cx, y: cy},
+        highlightCell   : {x: cx, y: cy},
+        isDragging, dragStartCell, activeTool,
         cableSpacing    : 4,
         smallWidth      : 2,
         largeWidth      : 4,
-        strokeCapacity  : canvas.width >= 500
+        strokeCapacity  : true
     });
 
     mCtx.restore();

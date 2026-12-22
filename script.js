@@ -7,19 +7,36 @@ const themeToggle   = document.getElementById('themeToggle');
 
 let actionHistory       = [];
 let activeTool          = 'large';
+let boardSize           = 640;
+let canvasDpr           = 1;
 let cellSize            = 30;
 let currentHoverCell    = null;
 let currentLang         = localStorage.getItem('lang') || 'EN';
 let currentSeed         = initialSeed;
 let dragStartCell       = null;
 let isDragging          = false;
+let isPinching          = false;
 let nextCableId         = 1;
 let padding             = 0;
+let pendingTowerTouch   = false;
+let pinchLastDist       = 0;
+let pinchLastMid        = null;
 let rng                 = new RandomSeed(initialSeed);
+let strokeCableIds      = [];
+let strokeMutated       = false;
+let strokePath          = [];
+let strokeSnapshotSaved = false;
 let timerFrozen         = false;
 let timerInterval       = null;
 let timerRunning        = false;
 let timerSeconds        = 0;
+let viewOffsetX         = 0;
+let viewOffsetY         = 0;
+let viewScale           = 1;
+let waitForTouchesEnd   = false;
+
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 3.5;
 
 let mapData = {
     startingTower   : {x: 0, y: 0},
@@ -138,13 +155,20 @@ function addTower(x, y) {
 }
 
 function eraseAt(x, y) {
-    let key = `${x},${y}`;
+    let key             = `${x},${y}`;
+    let hadTower        = playerState.extraTowers.delete(key);
+    let prevCount       = playerState.cables.length;
+    playerState.cables  = playerState.cables.filter(c => !(c.x1 === x && c.y1 === y) && !(c.x2 === x && c.y2 === y));
+    let removedCable    = playerState.cables.length !== prevCount;
 
-    playerState.extraTowers.delete(key);
-    playerState.cables = playerState.cables.filter(c => !(c.x1 === x && c.y1 === y) && !(c.x2 === x && c.y2 === y));
+    if (hadTower || removedCable) {
+        render          ();
+        updateMetrics   ();
 
-    render          ();
-    updateMetrics   ();
+        return true;
+    }
+
+    return false;
 }
 
 function tryAddCable(x1, y1, x2, y2, type) {
@@ -311,28 +335,83 @@ window.addEventListener('touchstart', function onFirstTouch() {
     window.removeEventListener('touchstart', onFirstTouch, false);
 }, {once: true});
 
+function clampView() {
+    viewScale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, viewScale));
+
+    if (viewScale <= 1.001) {
+        viewScale   = 1;
+        viewOffsetX = 0;
+        viewOffsetY = 0;
+    } else {
+        const minOffset = boardSize - boardSize * viewScale;
+
+        viewOffsetX = Math.max(minOffset, Math.min(0, viewOffsetX));
+        viewOffsetY = Math.max(minOffset, Math.min(0, viewOffsetY));
+    }
+
+    const zoomResetBtn = document.getElementById('btnZoomReset');
+    if (zoomResetBtn) zoomResetBtn.innerText = `${Math.round(viewScale * 100)}%`;
+}
+
+function resetView() {
+    viewScale   = 1;
+    viewOffsetX = 0;
+    viewOffsetY = 0;
+
+    clampView   ();
+    render      ();
+}
+
+function zoomAt(targetScale, clientX, clientY) {
+    const rect      = canvas.getBoundingClientRect();
+    const clamped   = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetScale));
+
+    if (!rect.width || !rect.height) {
+        viewScale = clamped;
+
+        clampView   ();
+        render      ();
+
+        return;
+    }
+
+    const localX = (clientX !== undefined) ? (clientX - rect.left)  * (boardSize / rect.width)  : boardSize / 2;
+    const localY = (clientY !== undefined) ? (clientY - rect.top)   * (boardSize / rect.height) : boardSize / 2;
+    const worldX = (localX - viewOffsetX) / viewScale;
+    const worldY = (localY - viewOffsetY) / viewScale;
+
+    viewScale   = clamped;
+    viewOffsetX = localX - worldX * viewScale;
+    viewOffsetY = localY - worldY * viewScale;
+
+    clampView   ();
+    render      ();
+}
+
 function updateMagnifier(clientX, clientY) {
     const magnifier = document.getElementById('magnifier');
     const wrapper   = document.getElementById('boardWrapper');
 
-    if (!isTouchDevice || !isDragging || activeTool === 'eraser' || activeTool === 'tower') {
+    if (!isTouchDevice || !isDragging || isPinching || viewScale >= 2.2 || !currentHoverCell) {
         magnifier.classList.add('hidden');
         return;
     }
 
-    const rect = wrapper.getBoundingClientRect();
+    const rect      = wrapper.getBoundingClientRect();
+    const x         = clientX - rect.left;
+    const y         = clientY - rect.top;
+    const halfSize  = 64;
+    const offsetY   = (y < 130) ? 108 : -108;
+    const clampedX  = Math.max(halfSize + 4, Math.min(rect.width - halfSize - 4, x));
+    const clampedY  = Math.max(halfSize + 4, Math.min(rect.height - halfSize - 4, y + offsetY));
 
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
-
-    magnifier.style.left = `${x}px`;
-    magnifier.style.top  = `${y}px`;
+    magnifier.style.left    = `${clampedX}px`;
+    magnifier.style.top     = `${clampedY}px`;
 
     magnifier.classList.remove('hidden');
-
     const mCanvas = document.getElementById('magnifierCanvas');
 
-    if (mCanvas && currentHoverCell) {
+    if (mCanvas) {
         const mCtx = mCanvas.getContext('2d');
 
         mCtx.clearRect      (0, 0, mCanvas.width, mCanvas.height);
@@ -340,23 +419,148 @@ function updateMagnifier(clientX, clientY) {
     }
 }
 
+function hideMagnifier() {document.getElementById('magnifier').classList.add('hidden')}
+
+function isStepWalkable(x, y, tool) {
+    if (x < 0 || x >= GRID_SIZE || y < 0 || y >= GRID_SIZE) return false;
+    const key = `${x},${y}`;
+
+    if (mapData.mountainTiles.has(key))                         return false;
+    if (tool === 'towerCable' && mapData.capacityMap.has(key))  return false;
+
+    return true;
+}
+
+function applySingleCableStep(nextCell) {
+    if (!dragStartCell) return false;
+
+    if (strokePath.length >= 2) {
+        const prevCell = strokePath[strokePath.length - 2];
+
+        if (prevCell.x === nextCell.x && prevCell.y === nextCell.y) {
+            const lastCableId = strokeCableIds.pop();
+            strokePath.pop();
+
+            if (lastCableId !== undefined) {
+                playerState.cables = playerState.cables.filter(c => c.id !== lastCableId);
+
+                render          ();
+                updateMetrics   ();
+            }
+
+            dragStartCell = nextCell;
+            return true;
+        }
+    }
+
+    const added = tryAddCable(dragStartCell.x, dragStartCell.y, nextCell.x, nextCell.y, activeTool);
+
+    if (added) {
+        strokeCableIds  .push(nextCableId - 1);
+        strokePath      .push(nextCell);
+
+        dragStartCell = nextCell;
+        strokeMutated = true;
+
+        return true;
+    }
+
+    return false;
+}
+
+function stepCableDragTo(targetCell) {
+    if (!dragStartCell || !targetCell) return;
+
+    let dist = Math.abs(targetCell.x - dragStartCell.x) + Math.abs(targetCell.y - dragStartCell.y);
+    if (dist === 0 || dist > 6) return;
+
+    let steps = 0;
+
+    while (steps < 6 && (dragStartCell.x !== targetCell.x || dragStartCell.y !== targetCell.y)) {
+        steps++;
+
+        const dx = targetCell.x - dragStartCell.x;
+        const dy = targetCell.y - dragStartCell.y;
+        const sx = Math.sign(dx);
+        const sy = Math.sign(dy);
+
+        const horiz = sx !== 0 ? {x: dragStartCell.x + sx, y: dragStartCell.y} : null;
+        const vert  = sy !== 0 ? {x: dragStartCell.x, y: dragStartCell.y + sy} : null;
+
+        let chosen = null;
+
+        if (horiz && vert) {
+            const hOk = isStepWalkable(horiz.x, horiz.y,    activeTool);
+            const vOk = isStepWalkable(vert.x,  vert.y,     activeTool);
+
+            if      (hOk && !vOk) chosen = horiz;
+            else if (vOk && !hOk) chosen = vert;
+            else {
+                const hRiver = mapData.riverTiles.has(`${horiz.x},${horiz.y}`);
+                const vRiver = mapData.riverTiles.has(`${vert.x},${vert.y}`);
+
+                if      (!hRiver && vRiver) chosen = horiz;
+                else if (!vRiver && hRiver) chosen = vert;
+                else                        chosen = Math.abs(dx) >= Math.abs(dy) ? horiz : vert;
+            }
+        } else chosen = horiz || vert;
+
+        if (!chosen || !applySingleCableStep(chosen)) break;
+    }
+}
+
+function finishStroke(revert = false) {
+    if (strokeSnapshotSaved) {
+        if (revert) {
+            const prevState = actionHistory.pop();
+
+            if (prevState) {
+                playerState.extraTowers = prevState.extraTowers;
+                playerState.cables      = prevState.cables;
+                nextCableId             = prevState.nextCableId;
+
+                updateMetrics();
+            }
+        } else if (!strokeMutated) actionHistory.pop();
+    }
+
+    isDragging          = false;
+    dragStartCell       = null;
+    pendingTowerTouch   = false;
+    strokePath          = [];
+    strokeCableIds      = [];
+    strokeMutated       = false;
+    strokeSnapshotSaved = false;
+
+    hideMagnifier   ();
+    render          ();
+}
+
 canvas.addEventListener('mousedown', (e) => {
     const gridPos = canvasToGrid(e.clientX, e.clientY);
     if (!gridPos) return;
 
-    if      (activeTool === 'tower')    addTower(gridPos.x, gridPos.y);
-    else if (activeTool === 'eraser')   {
+    if (activeTool === 'tower') addTower(gridPos.x, gridPos.y);
+    else if (activeTool === 'eraser') {
+        saveState();
+
+        strokeSnapshotSaved = true;
+        strokeMutated       = false;
         isDragging          = true;
         dragStartCell       = gridPos;
         currentHoverCell    = gridPos;
 
-        eraseAt(gridPos.x, gridPos.y);
+        if (eraseAt(gridPos.x, gridPos.y)) strokeMutated = true;
     } else {
         saveState();
 
+        strokeSnapshotSaved = true;
+        strokeMutated       = false;
         isDragging          = true;
         dragStartCell       = gridPos;
         currentHoverCell    = gridPos;
+        strokePath          = [gridPos];
+        strokeCableIds      = [];
     }
 });
 
@@ -365,96 +569,186 @@ canvas.addEventListener('mousemove', (e) => {
     currentHoverCell    = gridPos;
 
     if (isDragging && gridPos) {
-        if      (activeTool === 'eraser')   eraseAt(gridPos.x, gridPos.y);
-        else if (activeTool === 'tower')    {}
-        else if (dragStartCell)             {
-            let dx = Math.abs(gridPos.x - dragStartCell.x);
-            let dy = Math.abs(gridPos.y - dragStartCell.y);
-
-            if (dx + dy === 1) {
-                tryAddCable(dragStartCell.x, dragStartCell.y, gridPos.x, gridPos.y, activeTool);
-                dragStartCell = gridPos;
-            }
-        }
+        if (activeTool === 'eraser') {
+            if (eraseAt(gridPos.x, gridPos.y)) strokeMutated = true;
+        } else if (activeTool !== 'tower' && dragStartCell) stepCableDragTo(gridPos);
     }
 
     render();
 });
 
 canvas.addEventListener('mouseleave', () => {
-    isDragging          = false;
-    dragStartCell       = null;
-    currentHoverCell    = null;
-
-    document.getElementById('magnifier').classList.add('hidden');
-    render();
+    currentHoverCell = null;
+    finishStroke(false);
 });
 
-window.addEventListener('mouseup', () => {
-    isDragging      = false;
-    dragStartCell   = null;
+window.addEventListener('mouseup', () => {if (isDragging) finishStroke(false)});
 
-    document.getElementById('magnifier').classList.add('hidden');
-    render();
-});
+function getTouchDistance(t1, t2) {
+    const dx = t1.clientX - t2.clientX;
+    const dy = t1.clientY - t2.clientY;
+
+    return Math.hypot(dx, dy);
+}
+
+function getTouchMidpoint(t1, t2) {return {x: (t1.clientX + t2.clientX) / 2, y: (t1.clientY + t2.clientY) / 2}}
 
 canvas.addEventListener('touchstart', (e) => {
-    let touch = e.touches[0];
+    e.preventDefault();
 
-    let gridPos = canvasToGrid(touch.clientX, touch.clientY);
-    if (!gridPos) return;
+    if (e.touches.length >= 2) {
+        if (isDragging) finishStroke(true);
 
-    if      (activeTool === 'tower')    addTower(gridPos.x, gridPos.y);
-    else if (activeTool === 'eraser')   {
-        isDragging          = true;
-        dragStartCell       = gridPos;
-        currentHoverCell    = gridPos;
+        isPinching          = true;
+        waitForTouchesEnd   = true;
+        currentHoverCell    = null;
+        pinchLastDist       = getTouchDistance(e.touches[0], e.touches[1]);
+        pinchLastMid        = getTouchMidpoint(e.touches[0], e.touches[1]);
 
-        eraseAt(gridPos.x, gridPos.y);
-    } else {
-        saveState();
+        hideMagnifier   ();
+        render          ();
 
-        isDragging          = true;
-        dragStartCell       = gridPos;
-        currentHoverCell    = gridPos;
-
-        updateMagnifier(touch.clientX, touch.clientY);
+        return;
     }
 
-    render();
-});
+    if (waitForTouchesEnd || e.touches.length !== 1) return;
 
-canvas.addEventListener('touchmove', (e) => {
-    let touch   = e.touches[0];
-    let gridPos = canvasToGrid(touch.clientX, touch.clientY);
+    const touch = e.touches[0];
+
+    const gridPos = canvasToGrid(touch.clientX, touch.clientY);
+    if (!gridPos) return;
 
     currentHoverCell = gridPos;
 
-    if (isDragging && gridPos) {
+    if (activeTool === 'tower') {
+        isDragging          = true;
+        pendingTowerTouch   = true;
+        dragStartCell       = gridPos;
+
         updateMagnifier(touch.clientX, touch.clientY);
+    } else if (activeTool === 'eraser') {
+        saveState();
 
-        if      (activeTool === 'eraser')   eraseAt(gridPos.x, gridPos.y);
-        else if (dragStartCell)             {
-            let dx = Math.abs(gridPos.x - dragStartCell.x);
-            let dy = Math.abs(gridPos.y - dragStartCell.y);
+        strokeSnapshotSaved = true;
+        strokeMutated       = false;
+        isDragging          = true;
+        dragStartCell       = gridPos;
 
-            if (dx + dy === 1) {
-                tryAddCable(dragStartCell.x, dragStartCell.y, gridPos.x, gridPos.y, activeTool);
-                dragStartCell = gridPos;
-            }
-        }
+        if (eraseAt(gridPos.x, gridPos.y)) strokeMutated = true;
+        updateMagnifier(touch.clientX, touch.clientY);
+    } else {
+        saveState();
+
+        strokeSnapshotSaved = true;
+        strokeMutated       = false;
+        isDragging          = true;
+        dragStartCell       = gridPos;
+        strokePath          = [gridPos];
+        strokeCableIds      = [];
+
+        updateMagnifier(touch.clientX, touch.clientY);
     }
 
     render();
-});
+}, {passive: false});
 
-canvas.addEventListener('touchend', () => {
-    isDragging      = false;
-    dragStartCell   = null;
+canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
 
-    document.getElementById('magnifier').classList.add('hidden');
+    if (isPinching && e.touches.length >= 2) {
+        const dist  = getTouchDistance(e.touches[0], e.touches[1]);
+        const mid   = getTouchMidpoint(e.touches[0], e.touches[1]);
+        const rect  = canvas.getBoundingClientRect();
+
+        if (pinchLastDist > 0 && pinchLastMid && rect.width && rect.height) {
+            const scaleFactor   = dist / pinchLastDist;
+            const prevLocalX    = (pinchLastMid.x   - rect.left)    * (boardSize / rect.width);
+            const prevLocalY    = (pinchLastMid.y   - rect.top)     * (boardSize / rect.height);
+            const currLocalX    = (mid.x            - rect.left)    * (boardSize / rect.width);
+            const currLocalY    = (mid.y            - rect.top)     * (boardSize / rect.height);
+            const worldX        = (prevLocalX       - viewOffsetX)  / viewScale;
+            const worldY        = (prevLocalY       - viewOffsetY)  / viewScale;
+
+            viewScale   = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, viewScale * scaleFactor));
+            viewOffsetX = currLocalX - worldX * viewScale;
+            viewOffsetY = currLocalY - worldY * viewScale;
+
+            clampView   ();
+            render      ();
+        }
+
+        pinchLastDist   = dist;
+        pinchLastMid    = mid;
+
+        return;
+    }
+
+    if (waitForTouchesEnd || !isDragging || e.touches.length !== 1) return;
+
+    const touch         = e.touches[0];
+    const gridPos       = canvasToGrid(touch.clientX, touch.clientY);
+    currentHoverCell    = gridPos;
+
+    if (gridPos) {
+        updateMagnifier(touch.clientX, touch.clientY);
+
+        if (activeTool === 'eraser') {
+            if (eraseAt(gridPos.x, gridPos.y)) strokeMutated = true;
+        } else if (activeTool !== 'tower' && dragStartCell) stepCableDragTo(gridPos);
+    } else hideMagnifier();
+
     render();
+}, {passive: false});
+
+canvas.addEventListener('touchend', (e) => {
+    if (isPinching) {
+        if (e.touches.length < 2) {
+            isPinching      = false;
+            pinchLastDist   = 0;
+            pinchLastMid    = null;
+        }
+
+        if (e.touches.length === 0) waitForTouchesEnd = false;
+        return;
+    }
+
+    if (waitForTouchesEnd) {
+        if (e.touches.length === 0) waitForTouchesEnd = false;
+        return;
+    }
+
+    if (pendingTowerTouch && currentHoverCell) {
+        const target        = currentHoverCell;
+        pendingTowerTouch   = false;
+        isDragging          = false;
+        dragStartCell       = null;
+        currentHoverCell    = null;
+
+        hideMagnifier   ();
+        addTower        (target.x, target.y);
+
+        return;
+    }
+
+    currentHoverCell = null;
+    finishStroke(false);
 });
+
+canvas.addEventListener('touchcancel', () => {
+    isPinching          = false;
+    waitForTouchesEnd   = false;
+    currentHoverCell    = null;
+
+    finishStroke(true);
+});
+
+const btnZoomIn     = document.getElementById('btnZoomIn');
+const btnZoomOut    = document.getElementById('btnZoomOut');
+const btnZoomReset  = document.getElementById('btnZoomReset');
+
+if (btnZoomIn)      btnZoomIn       .addEventListener('click', () => zoomAt(viewScale + 0.5));
+if (btnZoomOut)     btnZoomOut      .addEventListener('click', () => zoomAt(viewScale - 0.5));
+if (btnZoomReset)   btnZoomReset    .addEventListener('click', resetView);
 
 document.querySelectorAll('.tool-btn').forEach(btn => {btn.addEventListener('click', () => {
     document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('tool-btn-active'));

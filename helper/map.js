@@ -510,7 +510,10 @@ function generateMap(seedStr) {
     generateMountain    ();
     generateCapacity    ();
 
-    resetTimer      ();
-    render          ();
-    updateMetrics   ();
+    resetTimer();
+
+    if (typeof resetView === 'function')    resetView   ();
+    else                                    render      ();
+
+    updateMetrics();
 }
